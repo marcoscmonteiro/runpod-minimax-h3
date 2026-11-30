@@ -41,7 +41,7 @@ JOB_TIMEOUT_S = int(os.environ.get("JOB_TIMEOUT_S", "1800"))
 
 # Workflows boot-synced from the ForgeHub repo override the baked copies, so a
 # workflow edit lands at the next cold boot without rebuilding the image.
-FH_REPO = os.environ.get("FORGEHUB_REPO", "huchukato/ForgeHub")
+FH_REPO = os.environ.get("FORGEHUB_REPO", "marcoscmonteiro/ForgeHub")
 FH_BRANCH = os.environ.get("FORGEHUB_BRANCH", "main")
 FH_ENDPOINT = os.environ.get("FORGEHUB_ENDPOINT_NAME", "MiniMax H3")
 WF_SYNC_DIR = Path(os.environ.get("WF_SYNC_DIR", "/tmp/forgehub-workflows"))
@@ -117,17 +117,26 @@ def _boot_comfy():
 
 def _sync_workflows():
     try:
-        req = urllib.request.Request(
+        gh_token = os.environ.get("GITHUB_TOKEN", "").strip()
+        api_headers = {"Accept": "application/vnd.github+json", "User-Agent": "forgehub-worker"}
+        raw_headers = {"User-Agent": "forgehub-worker"}
+        if gh_token:
+            api_headers["Authorization"] = f"Bearer {gh_token}"
+            raw_headers["Authorization"] = f"Bearer {gh_token}"
+
+        def _gh_read(url, headers, timeout):
+            return urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout).read()
+
+        tree = json.loads(_gh_read(
             f"https://api.github.com/repos/{FH_REPO}/git/trees/{FH_BRANCH}?recursive=1",
-            headers={"Accept": "application/vnd.github+json", "User-Agent": "forgehub-worker"})
-        tree = json.loads(urllib.request.urlopen(req, timeout=60).read())
+            api_headers, timeout=60))
         raw = lambda p: f"https://raw.githubusercontent.com/{FH_REPO}/{FH_BRANCH}/{urllib.parse.quote(p, safe='/')}"
         wanted = []
         for entry in sorted(tree.get("tree", []), key=lambda e: e["path"]):
             mp = entry["path"]
             if not (mp.startswith("workflows/") and mp.endswith(".meta.json")):
                 continue
-            meta = json.loads(urllib.request.urlopen(raw(mp), timeout=60).read())
+            meta = json.loads(_gh_read(raw(mp), raw_headers, timeout=60))
             if meta.get("endpoint_name") == FH_ENDPOINT:
                 rf = str(meta.get("remote_file") or "").strip()
                 wanted.append(mp.rsplit("/", 1)[0] + "/" + rf if rf.endswith(".json")
@@ -137,7 +146,7 @@ def _sync_workflows():
         for wp in wanted:
             name = Path(wp).name
             tmp = WF_SYNC_DIR / f"{name}.tmp"
-            tmp.write_bytes(urllib.request.urlopen(raw(wp), timeout=120).read())
+            tmp.write_bytes(_gh_read(raw(wp), raw_headers, timeout=120))
             os.replace(tmp, WF_SYNC_DIR / name)
             names.add(name)
         if WF_SYNC_MANIFEST.is_file():
@@ -146,7 +155,8 @@ def _sync_workflows():
         WF_SYNC_MANIFEST.write_text("\n".join(sorted(names)) + "\n")
         print(f"[handler] workflow sync: {sorted(names)}", flush=True)
     except Exception as exc:
-        print(f"[handler] workflow sync failed: {exc}", flush=True)
+        baked = sorted(p.name for p in WORKFLOWS_DIR.glob("*.json")) if WORKFLOWS_DIR.is_dir() else []
+        print(f"[handler] workflow sync failed: {exc} (baked fallback: {len(baked)} workflow(s))", flush=True)
 
 
 def _wait_prep():
@@ -751,11 +761,30 @@ async def _queue_and_wait(prompt):
     raise TimeoutError(f"prompt {prompt_id} exceeded {JOB_TIMEOUT_S}s")
 
 
+def _s3_env_cfg():
+    endpoint = os.environ.get("S3_ENDPOINT_URL", "").strip()
+    bucket = os.environ.get("S3_BUCKET_NAME", "").strip()
+    access_id = (os.environ.get("S3_ACCESS_KEY_ID") or os.environ.get("S3_ACCESS_ID") or "").strip()
+    access_secret = (os.environ.get("S3_SECRET_ACCESS_KEY") or os.environ.get("S3_ACCESS_SECRET") or "").strip()
+    region = os.environ.get("S3_REGION", "").strip()
+    if endpoint and bucket and access_id and access_secret:
+        cfg = {
+            "endpointUrl": endpoint,
+            "bucketName": bucket,
+            "accessId": access_id,
+            "accessSecret": access_secret,
+        }
+        if region:
+            cfg["region"] = region
+        return cfg
+    return None
+
+
 def _s3_cfg(job):
     cfg = job.get("s3Config") or (job.get("input") or {}).get("s3Config")
     if isinstance(cfg, dict) and cfg.get("endpointUrl") and cfg.get("accessId"):
         return cfg
-    return None
+    return _s3_env_cfg()
 
 
 def _s3_client(cfg):
@@ -860,6 +889,7 @@ async def handler(job):
             "comfyui_error": str(_BOOT_ERR) if _BOOT_ERR else None,
             "workflows": sorted({p.name for d in (WF_SYNC_DIR, WORKFLOWS_DIR) for p in d.glob("*.json")}),
             "volume_mounted": os.path.isdir("/runpod-volume"),
+            "s3_env_configured": bool(_s3_env_cfg()),
         }
     # Any real workload needs ComfyUI — wait for the background boot first.
     await _ensure_comfy()

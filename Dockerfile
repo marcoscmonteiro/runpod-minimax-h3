@@ -65,12 +65,25 @@ COPY handler.py /opt/serverless/handler.py
 COPY serverless-entrypoint.sh /opt/serverless/entrypoint.sh
 COPY populate-volume.sh /opt/serverless/populate-volume.sh
 COPY models-manifest.txt /opt/serverless/models-manifest.txt
-RUN chmod +x /opt/serverless/entrypoint.sh /opt/serverless/populate-volume.sh
+RUN sed -i 's/\r$//' /opt/serverless/entrypoint.sh /opt/serverless/populate-volume.sh /opt/serverless/models-manifest.txt && \
+    chmod +x /opt/serverless/entrypoint.sh /opt/serverless/populate-volume.sh
+
+ARG FORGEHUB_REPO="marcoscmonteiro/ForgeHub"
+ARG FORGEHUB_BRANCH="main"
+ARG FORGEHUB_ENDPOINT_NAME="MiniMax H3"
 
 ENV COMFYUI_DIR="/workspace/runpod-slim/ComfyUI" \
     WORKFLOWS_DIR="/opt/workflows" \
     JOB_TIMEOUT_S="1800" \
-    VENV_SUFFIX="cu130"
+    VENV_SUFFIX="cu130" \
+    FORGEHUB_REPO="${FORGEHUB_REPO}" \
+    FORGEHUB_BRANCH="${FORGEHUB_BRANCH}" \
+    FORGEHUB_ENDPOINT_NAME="${FORGEHUB_ENDPOINT_NAME}"
+
+# Bake current ForgeHub workflows into /opt/workflows as a resilient fallback
+# in case the GitHub API rate-limits or is unreachable during a cold boot.
+RUN mkdir -p /opt/workflows && \
+    WF_SYNC_DIR=/opt/workflows python3 -c "import sys; sys.path.insert(0, '/opt/serverless'); import handler; handler._sync_workflows()"
 
 # Base image carries ENTRYPOINT ["/start.sh"] (pod mode) — a bare CMD would be
 # passed to it as args and the runpod handler would never start. Override the

@@ -1,18 +1,24 @@
-![MiniMax H3 Singularity — one model to rule them all](https://raw.githubusercontent.com/huchukato/runpod-minimax-h3/main/media/banner-singularity.jpg)
+![MiniMax H3 Singularity — one model to rule them all](https://raw.githubusercontent.com/marcoscmonteiro/runpod-minimax-h3/main/media/banner-singularity.jpg)
 
 # MiniMax H3 Turbo — ComfyUI Serverless Worker
 
-[![Runpod](https://api.runpod.io/badge/huchukato/runpod-minimax-h3)](https://console.runpod.io/hub)
+[![Runpod](https://api.runpod.io/badge/marcoscmonteiro/runpod-minimax-h3)](https://console.runpod.io/hub)
 
-A production-ready [Runpod Serverless](https://docs.runpod.io/serverless/overview) worker running **MiniMax H3** (Comfy-Org INT8 ConvRot) on ComfyUI — text/image/first-last-frame/reference-to-video **with audio**, multi-scene **storyboards via the Director**, **H3-Image stills** (T2I + Edit), distilled turbo checkpoints, TensorRT RIFE + upscaling, wildcards and an uncensored Qwen3-VL enhancer. Built for [ForgeHub](https://github.com/huchukato/ForgeHub), but the endpoint speaks plain Runpod API.
+A production-ready [Runpod Serverless](https://docs.runpod.io/serverless/overview) worker running **MiniMax H3** (Comfy-Org INT8 ConvRot) on ComfyUI — text/image/first-last-frame/reference-to-video **with audio**, multi-scene **storyboards via the Director**, **H3-Image stills** (T2I + Edit), distilled turbo checkpoints, TensorRT RIFE + upscaling, wildcards and an uncensored Qwen3-VL enhancer. Forked from [huchukato/runpod-minimax-h3](https://github.com/huchukato/runpod-minimax-h3) with baked workflow fallback, optional `GITHUB_TOKEN` sync, and env-var S3 offload fallback for direct Runpod API usage alongside [ForgeHub](https://github.com/marcoscmonteiro/ForgeHub).
 
 ## Deploy
 
-1. **Storage first**: create a [network volume](https://console.runpod.io/user/storage) (≥160GB) in a datacenter with 96GB Pro GPUs — e.g. `US-NE-1`.
-2. Click **Deploy** → endpoint → **Edit** → set **Max workers = 1** + attach your volume. Cold start is heavy (~120GB of models on first boot), so keep one warm worker — Runpod's default of 3 cold workers loses every time. No volume = every job fails on missing models.
-3. Call it via the Runpod API or ForgeHub below — workflows, wildcards, job queue and outputs included; paste your API key and it detects the endpoint by itself.
+1. **Storage first**: create a [network volume](https://console.runpod.io/user/storage) (≥160GB, 200GB recommended) in a datacenter with 96GB Pro GPUs — e.g. `US-NE-1`. Optionally pre-populate it from a cheap temporary Pod using `populate-volume.sh`.
+2. **Import Git Repository on Runpod Serverless**: go to **Serverless → New Endpoint → Import Git Repository**, select `marcoscmonteiro/runpod-minimax-h3` (`main`, `Dockerfile`), pick `BLACKWELL_96` GPUs with **CUDA 13.0+**, **Container Disk ≥ 30GB**, **Max workers = 1**, **Execution Timeout ≥ 1800s**, and attach your network volume. Cold start is heavy (~120GB of models on first boot), so keep one warm worker — Runpod's default of 3 cold workers loses every time. No volume = every job fails on missing models.
+3. **Environment variables** (optional):
+   - `VOLUME_AUTOPOPULATE` (`true` by default; set `false` after the volume is populated for faster cold starts)
+   - `COMFY_PREP_TIMEOUT_S` (`900` by default; increase e.g. to `3600` if downloading ~120GB on first serverless boot)
+   - `FORGEHUB_REPO` / `FORGEHUB_BRANCH` / `FORGEHUB_ENDPOINT_NAME` (defaults: `marcoscmonteiro/ForgeHub`, `main`, `MiniMax H3`)
+   - `GITHUB_TOKEN` (optional token for authenticated ForgeHub workflow sync to avoid GitHub API rate limits; baked `/opt/workflows` acts as automatic fallback)
+   - `S3_ENDPOINT_URL`, `S3_BUCKET_NAME`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_REGION` (optional fallback for offloading outputs >10MB when calling the Runpod API directly without `s3Config` in the job payload)
+4. Call it via the Runpod API or ForgeHub below — workflows, wildcards, job queue and outputs included; paste your API key and it detects the endpoint by itself.
 
-[![Download ForgeHub](https://raw.githubusercontent.com/huchukato/runpod-minimax-h3/main/media/forgehub-release.jpeg)](https://github.com/huchukato/ForgeHub/releases/latest)
+[![Download ForgeHub](https://raw.githubusercontent.com/marcoscmonteiro/runpod-minimax-h3/main/media/forgehub-release.jpeg)](https://github.com/marcoscmonteiro/ForgeHub/releases/latest)
 
 ## Workflows included
 
@@ -75,7 +81,7 @@ A production-ready [Runpod Serverless](https://docs.runpod.io/serverless/overvie
 
 - 🖼 Image sibling: [huchukato/runpod-qwen21](https://github.com/huchukato/runpod-qwen21) (Qwen Image 2.1 T2I/Edit + Pony)
 - 🎬 Video sibling: [huchukato/runpod-ltx-25](https://github.com/huchukato/runpod-ltx-25) (LTX-2.5 + Director)
-- 🏠 App: [ForgeHub](https://github.com/huchukato/ForgeHub) — one UI for all endpoints
+- 🏠 App: [ForgeHub](https://github.com/marcoscmonteiro/ForgeHub) — one UI for all endpoints
 - 📦 Templates + provisioning: [ComfyUI-Garage](https://github.com/huchukato/ComfyUI-Garage)
 - 🤗 QwenVL presets + wildcards sync from Garage at boot
 

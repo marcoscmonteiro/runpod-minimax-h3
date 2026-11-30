@@ -48,8 +48,8 @@ YAML
     # sam_vit_b_01ec64.pth is a legacy-tar checkpoint — PyTorch >= 2.6 defaults
     # torch.load to weights_only=True which rejects it. Impact Pack's SAMLoader
     # calls segment_anything.build_sam → torch.load(f) with no override, so patch
-    # the lib in place (baked /opt copy and venv both covered by the find roots).
-    find /usr /opt -name build_sam.py -exec sed -i 's|torch\.load(f)|torch.load(f, weights_only=False)|' {} +
+    # the lib in place across system, baked /opt, and the materialized venv.
+    find /usr /opt "$COMFYUI_DIR" -name build_sam.py -exec sed -i 's|torch\.load(f)|torch.load(f, weights_only=False)|' {} + 2>/dev/null || true
 
     # An early download of sam_vit_b (from dl.fbaipublicfiles.com) left a corrupt
     # tar on the volume — populate would skip it as "present". Check the exact

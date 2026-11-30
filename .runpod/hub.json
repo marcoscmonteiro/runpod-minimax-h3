@@ -1,9 +1,9 @@
 {
   "title": "MiniMax H3 - Video & Audio Generation",
-  "description": "ComfyUI serverless worker for MiniMax H3: text/image/first-last-frame/reference-to-video with audio, lightx2v 8-step turbo LoRAs, TensorRT RIFE interpolation + upscaling, wildcard prompts and a Qwen3-VL enhancer. Models auto-download to your network volume on first boot.",
+  "description": "ComfyUI serverless worker for MiniMax H3: text/image/first-last-frame/reference-to-video with audio, Director storyboards, H3-Image stills (T2I + Edit), RelayVSR x2 upscaling, TensorRT RIFE interpolation + upscaling, wildcard prompts, and a Qwen3-VL enhancer. Models auto-download to your network volume on first boot.",
   "type": "serverless",
   "category": "video",
-  "iconUrl": "https://raw.githubusercontent.com/huchukato/runpod-minimax-h3/main/media/icon.png",
+  "iconUrl": "https://raw.githubusercontent.com/marcoscmonteiro/runpod-minimax-h3/main/media/icon.png",
   "config": {
     "runsOn": "GPU",
     "containerDiskInGb": 30,
@@ -44,6 +44,108 @@
           "name": "ComfyUI extra args",
           "type": "string",
           "description": "Extra launch flags for ComfyUI. Leave empty: --fast / --use-sage-attention / --async-offload corrupt int8-convrot stacks.",
+          "default": "",
+          "advanced": true
+        }
+      },
+      {
+        "key": "COMFY_PREP_TIMEOUT_S",
+        "input": {
+          "name": "Prep wait timeout (seconds)",
+          "type": "number",
+          "description": "Max seconds ComfyUI waits for entrypoint materialization and model auto-populate. Increase (e.g. 3600) on first boot with an empty volume.",
+          "min": 0,
+          "max": 7200,
+          "default": 900,
+          "advanced": true
+        }
+      },
+      {
+        "key": "FORGEHUB_REPO",
+        "input": {
+          "name": "ForgeHub workflows repo",
+          "type": "string",
+          "description": "GitHub repo (owner/name) providing workflow templates synced at worker boot.",
+          "default": "marcoscmonteiro/ForgeHub",
+          "advanced": true
+        }
+      },
+      {
+        "key": "FORGEHUB_BRANCH",
+        "input": {
+          "name": "ForgeHub workflows branch",
+          "type": "string",
+          "description": "Branch in FORGEHUB_REPO to sync workflow templates from.",
+          "default": "main",
+          "advanced": true
+        }
+      },
+      {
+        "key": "FORGEHUB_ENDPOINT_NAME",
+        "input": {
+          "name": "ForgeHub endpoint name filter",
+          "type": "string",
+          "description": "Matches endpoint_name in workflows/**/*.meta.json inside FORGEHUB_REPO.",
+          "default": "MiniMax H3",
+          "advanced": true
+        }
+      },
+      {
+        "key": "GITHUB_TOKEN",
+        "input": {
+          "name": "GitHub token (optional)",
+          "type": "string",
+          "description": "Optional token for authenticated workflow boot-sync from GitHub to avoid unauthenticated API rate limits.",
+          "default": "",
+          "advanced": true
+        }
+      },
+      {
+        "key": "S3_ENDPOINT_URL",
+        "input": {
+          "name": "S3 endpoint URL (fallback)",
+          "type": "string",
+          "description": "Optional S3-compatible endpoint URL used to offload outputs >10MB when the job payload does not include s3Config.",
+          "default": "",
+          "advanced": true
+        }
+      },
+      {
+        "key": "S3_BUCKET_NAME",
+        "input": {
+          "name": "S3 bucket name (fallback)",
+          "type": "string",
+          "description": "Optional S3 bucket name (or RunPod Network Volume ID for RunPod S3 API) for large output offload.",
+          "default": "",
+          "advanced": true
+        }
+      },
+      {
+        "key": "S3_ACCESS_KEY_ID",
+        "input": {
+          "name": "S3 access key ID (fallback)",
+          "type": "string",
+          "description": "Optional S3 access key ID paired with S3_SECRET_ACCESS_KEY.",
+          "default": "",
+          "advanced": true
+        }
+      },
+      {
+        "key": "S3_SECRET_ACCESS_KEY",
+        "input": {
+          "name": "S3 secret access key (fallback)",
+          "type": "string",
+          "description": "Optional S3 secret access key for large output offload.",
+          "default": "",
+          "advanced": true
+        }
+      },
+      {
+        "key": "S3_REGION",
+        "input": {
+          "name": "S3 region (optional)",
+          "type": "string",
+          "description": "Optional S3 region (auto-inferred from S3_ENDPOINT_URL when omitted).",
           "default": "",
           "advanced": true
         }
