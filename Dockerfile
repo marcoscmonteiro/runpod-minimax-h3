@@ -48,7 +48,7 @@ RUN bash -c 'cd /opt/comfyui-baked/custom_nodes && for node_dir in */; do \
         fi; \
     done' && \
     pip install --no-cache-dir --no-deps "transformers>=5.2.0" && \
-    pip install --no-cache-dir 'runpod>=1.12' requests boto3 "huggingface_hub[cli]" hf_transfer && \
+    pip install --no-cache-dir 'runpod>=1.12' aiohttp requests boto3 "huggingface_hub[cli]" hf_transfer && \
     pip cache purge
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -59,9 +59,10 @@ RUN mkdir -p /opt/comfyui-baked/models/{vae,vae_approx,diffusion_models,unet,tex
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# Serverless entrypoint + handler + workflow templates (API format)
+# Dual-mode entrypoint (Serverless + Pod) + handler + Pod API server
 # ──────────────────────────────────────────────────────────────────────────────
 COPY handler.py /opt/serverless/handler.py
+COPY pod_server.py /opt/serverless/pod_server.py
 COPY serverless-entrypoint.sh /opt/serverless/entrypoint.sh
 COPY populate-volume.sh /opt/serverless/populate-volume.sh
 COPY models-manifest.txt /opt/serverless/models-manifest.txt
@@ -76,6 +77,8 @@ ENV COMFYUI_DIR="/workspace/runpod-slim/ComfyUI" \
     WORKFLOWS_DIR="/opt/workflows" \
     JOB_TIMEOUT_S="1800" \
     VENV_SUFFIX="cu130" \
+    RUN_MODE="auto" \
+    POD_API_PORT="8000" \
     FORGEHUB_REPO="${FORGEHUB_REPO}" \
     FORGEHUB_BRANCH="${FORGEHUB_BRANCH}" \
     FORGEHUB_ENDPOINT_NAME="${FORGEHUB_ENDPOINT_NAME}"
@@ -85,7 +88,8 @@ ENV COMFYUI_DIR="/workspace/runpod-slim/ComfyUI" \
 RUN mkdir -p /opt/workflows && \
     WF_SYNC_DIR=/opt/workflows python3 -c "import sys; sys.path.insert(0, '/opt/serverless'); import handler; handler._sync_workflows()"
 
-# Base image carries ENTRYPOINT ["/start.sh"] (pod mode) — a bare CMD would be
-# passed to it as args and the runpod handler would never start. Override the
-# entrypoint so the container runs the serverless handler directly.
+EXPOSE 8188 8000
+
+# Base image carries ENTRYPOINT ["/start.sh"] (pod mode) — override with our
+# dual-mode entrypoint that auto-detects RunPod Serverless vs RunPod Pod.
 ENTRYPOINT ["/opt/serverless/entrypoint.sh"]

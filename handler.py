@@ -35,7 +35,10 @@ from pathlib import Path
 import runpod
 
 COMFY_DIR = os.environ.get("COMFYUI_DIR", "/workspace/runpod-slim/ComfyUI")
-COMFY_URL = "http://127.0.0.1:8188"
+COMFY_LISTEN = os.environ.get("COMFYUI_LISTEN", "127.0.0.1")
+COMFY_PORT = os.environ.get("COMFYUI_PORT", "8188")
+COMFY_URL = f"http://127.0.0.1:{COMFY_PORT}"
+VOL_ROOT = os.environ.get("VOL_ROOT") or ("/runpod-volume" if os.path.isdir("/runpod-volume") else "/workspace")
 WORKFLOWS_DIR = Path(os.environ.get("WORKFLOWS_DIR", "/opt/workflows"))
 JOB_TIMEOUT_S = int(os.environ.get("JOB_TIMEOUT_S", "1800"))
 
@@ -88,12 +91,19 @@ _BOOT_ERR = None
 
 
 def _boot_comfy():
+    # If ComfyUI is already running (e.g. started externally in Pod mode), reuse it.
+    try:
+        _http("/system_stats", timeout=3)
+        print(f"[handler] ComfyUI already running at {COMFY_URL}", flush=True)
+        return None
+    except Exception:
+        pass
     # Extra flags come from COMFYUI_EXTRA_ARGS (space-separated). Keep the
     # default empty: --fast/--use-sage-attention/--async-offload corrupt the
     # int8-convrot Qwen/MMh3 stacks (flat garbage output).
     cmd = [
         "python3", "main.py",
-        "--listen", "127.0.0.1", "--port", "8188",
+        "--listen", COMFY_LISTEN, "--port", str(COMFY_PORT),
         "--disable-auto-launch",
         # triton kernels (kitchen) — safe on the int8-convrot stacks (NOT in the
         # corruption list, and the pods run these same models with it) — the
@@ -365,7 +375,7 @@ def _patch(prompt, job):
     def _find_file(kind, needle):
         """Locate a model file under the volume + local model dirs."""
         hits = sorted(
-            h for pat in (f"/runpod-volume/models/{kind}/**/*", f"{COMFY_DIR}/models/{kind}/**/*")
+            h for pat in (f"{VOL_ROOT}/models/{kind}/**/*", f"{COMFY_DIR}/models/{kind}/**/*")
             for h in glob.glob(pat, recursive=True)
             if needle.lower() in Path(h).name.lower())
         # "fl2va"/"ref2va" needles must not grab 10Eros files which also contain them
@@ -804,7 +814,8 @@ def _s3_client(cfg):
 
 def _emit_file(filename, data, job, inline_used):
     """Small outputs inline as b64; large ones upload to the job's s3Config
-    storage (e.g. the RunPod network volume S3 API) and return a presigned URL."""
+    storage (e.g. the RunPod network volume S3 API) or Pod HTTP file server
+    and return a URL."""
     oversized = len(data) > INLINE_MAX or inline_used[0] + len(data) > INLINE_BUDGET
     s3c = _s3_cfg(job)
     if oversized and s3c:
@@ -820,8 +831,26 @@ def _emit_file(filename, data, job, inline_used):
             print(f"[handler] {filename} -> s3://{s3c['bucketName']}/{key} ({len(data)/1e6:.1f}MB)", flush=True)
             return {"filename": filename, "url": url}
         except Exception as e:
-            print(f"[handler] s3 upload failed for {filename}: {e} — falling back to inline", flush=True)
-    elif oversized:
+            print(f"[handler] s3 upload failed for {filename}: {e} — falling back to pod/inline", flush=True)
+    # Pod mode direct-file offload (no S3 needed for large outputs)
+    pod_dir = job.get("_pod_files_dir")
+    pod_url = job.get("_pod_public_url")
+    pod_sign = job.get("_pod_sign_fn")
+    force_pod_url = os.environ.get("POD_FORCE_URL_OUTPUTS", "").lower() == "true"
+    if (oversized or force_pod_url) and pod_dir and pod_url and callable(pod_sign):
+        try:
+            job_id = str(job.get("id", "job"))
+            safe_name = Path(filename).name
+            dest_dir = Path(pod_dir) / job_id
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            (dest_dir / safe_name).write_bytes(data)
+            token = pod_sign(job_id, safe_name)
+            url = f"{pod_url}/files/{urllib.parse.quote(job_id)}/{urllib.parse.quote(safe_name)}?token={token}"
+            print(f"[handler] {safe_name} -> pod file ({len(data)/1e6:.1f}MB)", flush=True)
+            return {"filename": safe_name, "url": url}
+        except Exception as e:
+            print(f"[handler] pod file offload failed for {filename}: {e} — falling back to inline", flush=True)
+    elif oversized and not pod_dir:
         print(f"[handler] {filename}: {len(data)/1e6:.1f}MB over inline limit, no s3Config — result may be dropped by RunPod", flush=True)
     inline_used[0] += len(data)
     return {"filename": filename, "b64": base64.b64encode(data).decode()}
@@ -829,7 +858,7 @@ def _emit_file(filename, data, job, inline_used):
 
 def _prune_volume_outputs(max_age_s=86400):
     """Drop stale volume output dirs — ForgeHub downloads right after the job."""
-    root = Path("/runpod-volume") / S3_PREFIX
+    root = Path(VOL_ROOT) / S3_PREFIX
     cutoff = time.time() - max_age_s
     try:
         for d in root.iterdir():
@@ -888,7 +917,8 @@ async def handler(job):
             "comfyui": "failed" if _BOOT_ERR else ("ready" if _BOOT_DONE.is_set() else "booting"),
             "comfyui_error": str(_BOOT_ERR) if _BOOT_ERR else None,
             "workflows": sorted({p.name for d in (WF_SYNC_DIR, WORKFLOWS_DIR) for p in d.glob("*.json")}),
-            "volume_mounted": os.path.isdir("/runpod-volume"),
+            "volume_root": VOL_ROOT,
+            "volume_mounted": os.path.isdir(VOL_ROOT),
             "s3_env_configured": bool(_s3_env_cfg()),
         }
     # Any real workload needs ComfyUI — wait for the background boot first.

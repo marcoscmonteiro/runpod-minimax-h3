@@ -18,6 +18,20 @@ A production-ready [Runpod Serverless](https://docs.runpod.io/serverless/overvie
    - `S3_ENDPOINT_URL`, `S3_BUCKET_NAME`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_REGION` (optional fallback for offloading outputs >10MB when calling the Runpod API directly without `s3Config` in the job payload)
 4. Call it via the Runpod API or ForgeHub below — workflows, wildcards, job queue and outputs included; paste your API key and it detects the endpoint by itself.
 
+## Deploy as a Runpod Pod (ComfyUI UI + ForgeHub-compatible API)
+
+The same Docker image automatically switches to **Pod mode** when `RUNPOD_POD_ID` is present (without `RUNPOD_ENDPOINT_ID`), or explicitly when `RUN_MODE=pod`:
+
+1. **Template**: use this image with a **≥160GB Network Volume** (200GB recommended, mounted at `/workspace`), **Container Disk ≥ 30GB**, GPU with **96GB VRAM + CUDA 13.0+**, and expose HTTP ports **`8188`** (ComfyUI Web UI + `/qwenvl/chat`) and **`8000`** (RunPod API v2-compatible endpoint for ForgeHub).
+2. **Environment variables**:
+   - `POD_API_KEY` — **strongly recommended**: Bearer token required on `/run`, `/runsync`, `/status/{id}`, and `/cancel/{id}` (falls back to `RUNPOD_API_KEY` if set).
+   - `RUN_MODE` (`auto` by default; set `pod` or `serverless` to force a mode).
+   - `POD_API_PORT` (`8000` by default) / `POD_PUBLIC_URL` (auto-detected as `https://<RUNPOD_POD_ID>-8000.proxy.runpod.net`).
+   - `VOLUME_AUTOPOPULATE` (`true` by default; downloads missing models into `/workspace/models`).
+3. **Endpoints exposed in Pod mode**:
+   - **ComfyUI UI & QwenVL chat**: `https://<pod-id>-8188.proxy.runpod.net`
+   - **ForgeHub / RunPod-compatible API**: `https://<pod-id>-8000.proxy.runpod.net` (`POST /run`, `POST /runsync`, `GET /status/{id}`, `POST /cancel/{id}`, `GET /health`). Outputs larger than `OUTPUT_INLINE_MAX_MB` (10MB) are automatically offloaded to S3 (if configured) or served via signed URLs (`/files/{job_id}/{filename}?token=...`).
+
 [![Download ForgeHub](https://raw.githubusercontent.com/marcoscmonteiro/runpod-minimax-h3/main/media/forgehub-release.jpeg)](https://github.com/marcoscmonteiro/ForgeHub/releases/latest)
 
 ## Workflows included
