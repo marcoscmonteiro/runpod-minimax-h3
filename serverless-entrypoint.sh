@@ -16,8 +16,6 @@
 # the prep-done marker.
 set -e
 
-export PATH="/workspace/runpod-slim/ComfyUI/.venv-${VENV_SUFFIX:-cu130}/bin:$PATH"
-
 # Resolve execution mode
 MODE="${RUN_MODE:-auto}"
 if [ "$MODE" = "auto" ]; then
@@ -40,7 +38,19 @@ if [ -z "${VOL_ROOT:-}" ]; then
 fi
 export VOL_ROOT
 
-echo "entrypoint: mode=${MODE} vol_root=${VOL_ROOT}"
+# In Pod mode, /workspace is a FUSE network volume — running ComfyUI's Python
+# imports, __pycache__ and SQLite DB over FUSE causes 10-15+ min boot hangs
+# (blocked in kernel FUSE `request_wait_answer`). Run ComfyUI directly from
+# fast local container disk (/opt/comfyui-baked) while keeping models on $VOL_ROOT.
+if [ "$MODE" = "pod" ] && [ "${COMFYUI_DIR:-/workspace/runpod-slim/ComfyUI}" = "/workspace/runpod-slim/ComfyUI" ] && [ "$VOL_ROOT" = "/workspace" ]; then
+    COMFYUI_DIR="/opt/comfyui-baked"
+else
+    COMFYUI_DIR="${COMFYUI_DIR:-/workspace/runpod-slim/ComfyUI}"
+fi
+export COMFYUI_DIR
+export PATH="${COMFYUI_DIR}/.venv-${VENV_SUFFIX:-cu130}/bin:$PATH"
+
+echo "entrypoint: mode=${MODE} vol_root=${VOL_ROOT} comfy_dir=${COMFYUI_DIR}"
 
 PREP_DONE="${PREP_DONE:-/tmp/comfy-prep.done}"
 rm -f "$PREP_DONE"
@@ -49,7 +59,6 @@ rm -f "$PREP_DONE"
     set -e
     trap 'touch "$PREP_DONE"' EXIT
 
-    COMFYUI_DIR="${COMFYUI_DIR:-/workspace/runpod-slim/ComfyUI}"
     BAKED="/opt/comfyui-baked"
 
     if [ ! -f "$COMFYUI_DIR/main.py" ]; then
