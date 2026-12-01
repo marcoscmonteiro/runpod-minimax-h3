@@ -55,7 +55,9 @@ rm -f "$PREP_DONE"
     if [ ! -f "$COMFYUI_DIR/main.py" ]; then
         echo "Materializing baked ComfyUI into workspace..."
         mkdir -p "$COMFYUI_DIR"
-        cp -a "$BAKED/." "$COMFYUI_DIR/"
+        # RunPod network volumes (NFS/FUSE) reject utimensat/chown, which makes
+        # `cp -a` exit 1 and abort `set -e` before populate-volume.sh runs.
+        cp -rP --preserve=mode --no-preserve=timestamps,ownership "$BAKED/." "$COMFYUI_DIR/"
     fi
 
     # Models live on the RunPod network volume — shared across serverless

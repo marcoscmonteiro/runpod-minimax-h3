@@ -224,7 +224,7 @@ def _check_auth(request: web.Request) -> bool:
 
 
 @web.middleware
-async def _cors_and_auth_middleware(request: web.Request, handler_fn):
+async def _cors_and_auth_middleware(request: web.Request, handler):
     cors_headers = {
         "Access-Control-Allow-Origin": "*",
         "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
@@ -241,7 +241,7 @@ async def _cors_and_auth_middleware(request: web.Request, handler_fn):
             headers=cors_headers,
         )
 
-    resp = await handler_fn(request)
+    resp = await handler(request)
     resp.headers.update(cors_headers)
     return resp
 
