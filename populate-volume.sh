@@ -44,14 +44,25 @@ while IFS=$'\t' read -r sub name url; do
     echo "populate: [$done_n/$total] downloading $name -> models/$sub/"
     mkdir -p "$M/$sub"
     ok=0
-    if command -v hf >/dev/null 2>&1 && [[ "$url" =~ ^https://huggingface\.co/ ]]; then
-        # Plain hf_transfer HTTP path — xet stages chunks on the container
-        # disk (30GB cap) and dies with EDQUOT on multi-GB files.
+    if command -v aria2c >/dev/null 2>&1; then
+        # Fast multi-connection download straight to the volume (no container-disk
+        # staging, no FUSE chmod warnings).
+        aria_hdr=()
+        [ -n "${HF_TOKEN:-}" ] && aria_hdr=(--header="Authorization: Bearer $HF_TOKEN")
+        if aria2c -q -x 16 -s 16 -k 1M --continue=true --file-allocation=none \
+            --allow-overwrite=true --auto-file-renaming=false --max-tries=5 --retry-wait=3 --timeout=60 \
+            "${aria_hdr[@]}" -d "$M/$sub" -o "$name.tmp" "$url" && [ -f "$dest.tmp" ]; then
+            mv -f "$dest.tmp" "$dest"; ok=1
+        fi
+    fi
+    if [ "$ok" = 0 ] && command -v hf >/dev/null 2>&1 && [[ "$url" =~ ^https://huggingface\.co/ ]]; then
+        # Fallback to hf CLI with Xet cache redirected to $VOL_ROOT so container
+        # disk (30GB cap) never fills up with EDQUOT.
         repo_id=$(echo "$url" | awk -F/ '{print $4"/"$5}')
         repo_path=$(echo "$url" | sed -E 's#https?://[^/]+/[^/]+/[^/]+/resolve/[^/]+/(.+)#\1#')
         tmp_dir="$M/$sub/.tmp_hf_$name"
         rm -rf "$tmp_dir"; mkdir -p "$tmp_dir"
-        export HF_HUB_ENABLE_HF_TRANSFER=1 HF_HUB_DISABLE_XET=1
+        export HF_XET_HIGH_PERFORMANCE=1 HF_XET_CACHE="$VOL_ROOT/.xet_cache"
         if hf download "$repo_id" "$repo_path" --local-dir "$tmp_dir" && [ -f "$tmp_dir/$repo_path" ]; then
             mv -f "$tmp_dir/$repo_path" "$dest"; ok=1
         fi

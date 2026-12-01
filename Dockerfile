@@ -30,7 +30,8 @@ RUN dl() { \
     dl pixaroma ComfyUI-Pixaroma main ComfyUI-Pixaroma && \
     dl kijai ComfyUI-KJNodes main ComfyUI-KJNodes && \
     dl ltdrdata ComfyUI-Impact-Pack Main ComfyUI-Impact-Pack && \
-    dl ltdrdata ComfyUI-Impact-Subpack main ComfyUI-Impact-Subpack
+    dl ltdrdata ComfyUI-Impact-Subpack main ComfyUI-Impact-Subpack && \
+    rm -rf /opt/comfyui-baked/custom_nodes/*/.git
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -38,7 +39,8 @@ RUN dl() { \
 # ──────────────────────────────────────────────────────────────────────────────
 # libgl1/libglib2.0-0: opencv-python (VideoHelperSuite) fails to import without
 # them → the whole pack never registers → missing_node_type on VHS_* nodes.
-RUN apt-get update && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 \
+# aria2: fast multi-connection model downloads in populate-volume.sh.
+RUN apt-get update && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 aria2 \
     && rm -rf /var/lib/apt/lists/*
 
 RUN bash -c 'cd /opt/comfyui-baked/custom_nodes && for node_dir in */; do \
@@ -48,8 +50,11 @@ RUN bash -c 'cd /opt/comfyui-baked/custom_nodes && for node_dir in */; do \
         fi; \
     done' && \
     pip install --no-cache-dir --no-deps "transformers>=5.2.0" && \
-    pip install --no-cache-dir 'runpod>=1.12' aiohttp requests boto3 "huggingface_hub[cli]" hf_transfer && \
-    pip cache purge
+    pip install --no-cache-dir 'runpod>=1.12' aiohttp requests boto3 "huggingface_hub[cli]" && \
+    pip cache purge && \
+    # Patch segment_anything.build_sam once at build time (PyTorch >= 2.6 weights_only=True
+    # rejects legacy-tar sam_vit_b_01ec64.pth) instead of scanning /usr and /opt every boot.
+    find /usr /opt -name build_sam.py -exec sed -i 's|torch\.load(f)|torch.load(f, weights_only=False)|' {} + 2>/dev/null || true
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Model dirs (empty — real models come from the network volume via

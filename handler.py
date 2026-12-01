@@ -180,9 +180,10 @@ def _boot_in_bg():
     # `health` action answers) even while ComfyUI is still starting — or on
     # machines where it can't start at all (e.g. Hub test pods without the
     # network volume). Real jobs wait on _BOOT_DONE via _ensure_comfy().
+    # Workflow sync runs in parallel so GitHub API latency never delays ComfyUI boot.
     global _BOOT_ERR
+    threading.Thread(target=_sync_workflows, daemon=True).start()
     try:
-        _sync_workflows()
         _wait_prep()
         _boot_comfy()
     except Exception as exc:

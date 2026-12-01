@@ -91,21 +91,14 @@ runpod_volume:
   upscale_models: upscale_models
 YAML
 
-    # sam_vit_b_01ec64.pth is a legacy-tar checkpoint — PyTorch >= 2.6 defaults
-    # torch.load to weights_only=True which rejects it. Impact Pack's SAMLoader
-    # calls segment_anything.build_sam → torch.load(f) with no override, so patch
-    # the lib in place across system, baked /opt, and the materialized venv.
-    find /usr /opt "$COMFYUI_DIR" -name build_sam.py -exec sed -i 's|torch\.load(f)|torch.load(f, weights_only=False)|' {} + 2>/dev/null || true
-
-    # An early download of sam_vit_b (from dl.fbaipublicfiles.com) left a corrupt
-    # tar on the volume — populate would skip it as "present". Check the exact
-    # byte size of the known-good HF copy and force a re-download on mismatch.
-    [ "$(stat -c%s "${VOL_ROOT}/models/sams/sam_vit_b_01ec64.pth" 2>/dev/null)" != "375042383" ] && rm -f "${VOL_ROOT}/models/sams/sam_vit_b_01ec64.pth"
-
     # Auto-populate the network volume on first boot (models-manifest.txt).
     # Concurrent cold workers serialize on a flock inside populate-volume.sh;
     # disable with VOLUME_AUTOPOPULATE=false.
     if [ "${VOLUME_AUTOPOPULATE:-true}" = "true" ]; then
+        # An early download of sam_vit_b (from dl.fbaipublicfiles.com) left a corrupt
+        # tar on the volume — populate would skip it as "present". Check the exact
+        # byte size of the known-good HF copy and force a re-download on mismatch.
+        [ "$(stat -c%s "${VOL_ROOT}/models/sams/sam_vit_b_01ec64.pth" 2>/dev/null)" != "375042383" ] && rm -f "${VOL_ROOT}/models/sams/sam_vit_b_01ec64.pth"
         /opt/serverless/populate-volume.sh || echo "entrypoint: volume populate failed — jobs may error on missing models" >&2
     fi
 
