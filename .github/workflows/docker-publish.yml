@@ -48,6 +48,20 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Resolve build version
+        id: ver
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            BASE_VER="${GITHUB_REF_NAME}"
+          else
+            BASE_VER="$(jq -r '.version // "v0.0.0"' .runpod/hub.json 2>/dev/null || echo 'v0.0.0')"
+          fi
+          FULL_VER="${BASE_VER}-build.${GITHUB_RUN_NUMBER}"
+          echo "base=${BASE_VER}" >> "$GITHUB_OUTPUT"
+          echo "build=${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+          echo "full=${FULL_VER}" >> "$GITHUB_OUTPUT"
+          echo "Resolved image version: ${FULL_VER}"
+
       - name: Extract Docker metadata (tags & labels)
         id: meta
         uses: docker/metadata-action@v5
@@ -57,6 +71,10 @@ jobs:
             type=raw,value=latest,enable={{is_default_branch}}
             type=sha,prefix=sha-
             type=ref,event=tag
+          labels: |
+            org.opencontainers.image.title=runpod-minimax-h3
+            org.opencontainers.image.version=${{ steps.ver.outputs.full }}
+            org.opencontainers.image.description=runpod-minimax-h3 (${{ steps.ver.outputs.full }}) — MiniMax H3 INT8 ComfyUI dual-mode worker (Serverless + Pod)
 
       - name: Build and push Docker image
         uses: docker/build-push-action@v6
@@ -67,5 +85,9 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            PROJECT_NAME=runpod-minimax-h3
+            APP_VERSION=${{ steps.ver.outputs.base }}
+            BUILD_NUMBER=${{ steps.ver.outputs.build }}
           cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:buildcache
           cache-to: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:buildcache,mode=max

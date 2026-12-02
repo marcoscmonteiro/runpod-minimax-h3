@@ -32,6 +32,38 @@ The same Docker image automatically switches to **Pod mode** when `RUNPOD_POD_ID
    - **ComfyUI UI & QwenVL chat**: `https://<pod-id>-8188.proxy.runpod.net`
    - **ForgeHub / RunPod-compatible API**: `https://<pod-id>-8000.proxy.runpod.net` (`POST /run`, `POST /runsync`, `GET /status/{id}`, `POST /cancel/{id}`, `GET /health`). Outputs larger than `OUTPUT_INLINE_MAX_MB` (10MB) are automatically offloaded to S3 (if configured) or served via signed URLs (`/files/{job_id}/{filename}?token=...`).
 
+## Updating Models & Cleaning Outputs via CPU Pod
+
+To keep GPU Serverless/Pod cold starts fast (`VOLUME_AUTOPOPULATE=false`), every container boot automatically publishes `update-models.sh` (and a fallback `models-manifest.txt`) to the root of the attached Network Volume (`/workspace/update-models.sh` in Pod mode, `/runpod-volume/update-models.sh` in Serverless).
+
+1. **Spin up a cheap Ubuntu CPU Pod** on RunPod with your Network Volume attached at `/workspace`.
+2. **Configure tokens in the CPU Pod environment** (recommended via [RunPod Secrets](https://docs.runpod.io/pods/templates/secrets)):
+   - `HF_TOKEN={{ RUNPOD_SECRET_HF_TOKEN }}` — Hugging Face access token (used only for `huggingface.co` HEAD checks & downloads).
+   - `GITHUB_TOKEN={{ RUNPOD_SECRET_GITHUB_TOKEN }}` — GitHub access token (used only for fetching the latest `models-manifest.txt` / script from GitHub).
+3. **Run the updater** from the Pod terminal (Web Terminal or SSH):
+
+```bash
+# Preview changes (models to download/update, obsolete models, and output disk usage)
+bash /workspace/update-models.sh --dry-run
+
+# Sync latest manifest from GitHub, download missing models, and update changed/corrupt files
+bash /workspace/update-models.sh
+
+# Update models AND remove job outputs older than 7 days
+bash /workspace/update-models.sh --clean-outputs --older-than 7
+
+# Only clean all job outputs (outputs/, pod_outputs/, ComfyUI/output/) without touching models
+bash /workspace/update-models.sh --clean-outputs-only
+
+# Move obsolete models (removed from manifest) to models/.trash/ and clean caches
+bash /workspace/update-models.sh --prune-models --clean-cache
+```
+
+Manual copy from a running GPU Pod/Serverless terminal (if needed):
+```bash
+cp -f /opt/serverless/update-models.sh /opt/serverless/models-manifest.txt "${VOL_ROOT:-/workspace}/"
+```
+
 [![Download ForgeHub](https://raw.githubusercontent.com/marcoscmonteiro/runpod-minimax-h3/main/media/forgehub-release.jpeg)](https://github.com/marcoscmonteiro/ForgeHub/releases/latest)
 
 ## Workflows included

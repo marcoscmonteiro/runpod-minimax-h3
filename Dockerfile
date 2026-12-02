@@ -70,9 +70,10 @@ COPY handler.py /opt/serverless/handler.py
 COPY pod_server.py /opt/serverless/pod_server.py
 COPY serverless-entrypoint.sh /opt/serverless/entrypoint.sh
 COPY populate-volume.sh /opt/serverless/populate-volume.sh
+COPY update-models.sh /opt/serverless/update-models.sh
 COPY models-manifest.txt /opt/serverless/models-manifest.txt
-RUN sed -i 's/\r$//' /opt/serverless/entrypoint.sh /opt/serverless/populate-volume.sh /opt/serverless/models-manifest.txt && \
-    chmod +x /opt/serverless/entrypoint.sh /opt/serverless/populate-volume.sh
+RUN sed -i 's/\r$//' /opt/serverless/entrypoint.sh /opt/serverless/populate-volume.sh /opt/serverless/update-models.sh /opt/serverless/models-manifest.txt && \
+    chmod +x /opt/serverless/entrypoint.sh /opt/serverless/populate-volume.sh /opt/serverless/update-models.sh
 
 ARG FORGEHUB_REPO="marcoscmonteiro/ForgeHub"
 ARG FORGEHUB_BRANCH="main"
@@ -94,6 +95,15 @@ RUN mkdir -p /opt/workflows && \
     WF_SYNC_DIR=/opt/workflows python3 -c "import sys; sys.path.insert(0, '/opt/serverless'); import handler; handler._sync_workflows()"
 
 EXPOSE 8188 8000
+
+# OCI image metadata placed at the end so incrementing BUILD_NUMBER never busts layer cache
+ARG PROJECT_NAME="runpod-minimax-h3"
+ARG APP_VERSION="v1.1.11"
+ARG BUILD_NUMBER="0"
+
+LABEL org.opencontainers.image.title="${PROJECT_NAME}" \
+      org.opencontainers.image.version="${APP_VERSION}-build.${BUILD_NUMBER}" \
+      org.opencontainers.image.description="${PROJECT_NAME} (${APP_VERSION}-build.${BUILD_NUMBER}) — MiniMax H3 INT8 ComfyUI dual-mode worker (Serverless + Pod)"
 
 # Base image carries ENTRYPOINT ["/start.sh"] (pod mode) — override with our
 # dual-mode entrypoint that auto-detects RunPod Serverless vs RunPod Pod.
