@@ -85,6 +85,12 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          annotations: |
+            ${{ steps.meta.outputs.annotations }}
+            index:org.opencontainers.image.title=runpod-minimax-h3
+            index:org.opencontainers.image.version=${{ steps.ver.outputs.full }}
+            index:org.opencontainers.image.description=runpod-minimax-h3 (${{ steps.ver.outputs.full }}) — MiniMax H3 INT8 ComfyUI dual-mode worker (Serverless + Pod)
+            manifest:org.opencontainers.image.description=runpod-minimax-h3 (${{ steps.ver.outputs.full }}) — MiniMax H3 INT8 ComfyUI dual-mode worker (Serverless + Pod)
           build-args: |
             PROJECT_NAME=runpod-minimax-h3
             APP_VERSION=${{ steps.ver.outputs.base }}
