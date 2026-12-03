@@ -98,7 +98,7 @@ EXPOSE 8188 8000
 
 # OCI image metadata placed at the end so incrementing BUILD_NUMBER never busts layer cache
 ARG PROJECT_NAME="runpod-minimax-h3"
-ARG APP_VERSION="v1.1.11"
+ARG APP_VERSION="v1.1.12"
 ARG BUILD_NUMBER="0"
 
 LABEL org.opencontainers.image.title="${PROJECT_NAME}" \

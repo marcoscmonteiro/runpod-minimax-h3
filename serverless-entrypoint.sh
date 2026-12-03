@@ -111,14 +111,16 @@ YAML
         /opt/serverless/populate-volume.sh || echo "entrypoint: volume populate failed — jobs may error on missing models" >&2
     fi
 
-    # TensorRT engines: the *-TensorRT-Auto nodes compile engines lazily on first
-    # use under models/tensorrt/ — redirect to the network volume so builds
-    # persist across restarts.
+    # TensorRT engines & ONNX sources: the *-TensorRT-Auto nodes compile engines
+    # lazily under models/tensorrt/ and read RIFE ONNX sources from models/onnx/ —
+    # redirect both to the network volume so builds and sources persist across restarts.
     if [ -d "$VOL_ROOT" ]; then
-        mkdir -p "${VOL_ROOT}/models/tensorrt" "$COMFYUI_DIR/models"
-        dest="$COMFYUI_DIR/models/tensorrt"
-        [ -d "$dest" ] && [ ! -L "$dest" ] && rm -rf "$dest"
-        ln -sfn "${VOL_ROOT}/models/tensorrt" "$dest"
+        mkdir -p "${VOL_ROOT}/models/tensorrt" "${VOL_ROOT}/models/onnx" "$COMFYUI_DIR/models"
+        for sub in tensorrt onnx; do
+            dest="$COMFYUI_DIR/models/$sub"
+            [ -d "$dest" ] && [ ! -L "$dest" ] && rm -rf "$dest"
+            ln -sfn "${VOL_ROOT}/models/$sub" "$dest"
+        done
     fi
 ) &
 
