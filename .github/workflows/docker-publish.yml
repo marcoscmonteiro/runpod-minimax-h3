@@ -11,6 +11,7 @@ on:
       - "CHANGELOG.md"
       - "media/**"
       - ".runpod/**"
+      - "docs/**"
   workflow_dispatch:
 
 concurrency:
