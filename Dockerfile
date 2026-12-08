@@ -72,7 +72,8 @@ COPY serverless-entrypoint.sh /opt/serverless/entrypoint.sh
 COPY populate-volume.sh /opt/serverless/populate-volume.sh
 COPY update-models.sh /opt/serverless/update-models.sh
 COPY models-manifest.txt /opt/serverless/models-manifest.txt
-RUN sed -i 's/\r$//' /opt/serverless/entrypoint.sh /opt/serverless/populate-volume.sh /opt/serverless/update-models.sh /opt/serverless/models-manifest.txt && \
+COPY models-deprecated.txt /opt/serverless/models-deprecated.txt
+RUN sed -i 's/\r$//' /opt/serverless/entrypoint.sh /opt/serverless/populate-volume.sh /opt/serverless/update-models.sh /opt/serverless/models-manifest.txt /opt/serverless/models-deprecated.txt && \
     chmod +x /opt/serverless/entrypoint.sh /opt/serverless/populate-volume.sh /opt/serverless/update-models.sh
 
 ARG FORGEHUB_REPO="marcoscmonteiro/ForgeHub"
@@ -98,7 +99,7 @@ EXPOSE 8188 8000
 
 # OCI image metadata placed at the end so incrementing BUILD_NUMBER never busts layer cache
 ARG PROJECT_NAME="runpod-minimax-h3"
-ARG APP_VERSION="v1.1.12"
+ARG APP_VERSION="v1.1.17"
 ARG BUILD_NUMBER="0"
 
 LABEL org.opencontainers.image.title="${PROJECT_NAME}" \

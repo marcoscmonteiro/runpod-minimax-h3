@@ -74,7 +74,7 @@ cp -f /opt/serverless/update-models.sh /opt/serverless/models-manifest.txt "${VO
 | `MiniMaxH3-Turbo-I2VA.json` | Image → video + audio |
 | `MiniMaxH3-Turbo-FL2VA.json` | First/last frame → video + audio |
 | `MiniMaxH3-Singularity-R2VA.json` | Reference images → video + audio (Singularity fusion — up to 3 ref images + ref video) |
-| `MiniMaxH3-Director-Native.json` | **Director**: character sheet + one idea per line → multi-scene storyboard with audio; auto-analyzes subject + expands ideas via built-in QwenVL |
+| `MiniMaxH3-Director-Legacy.json` | **Director**: character sheet + one idea per line → multi-scene storyboard with audio; auto-analyzes subject + expands ideas via built-in QwenVL |
 | `MiniMaxH3-Image-Txt2Img.json` | **H3-Image T2I**: text → still (6-step CFG-1, QwenVL enhancer presets, wildcards, native res up to 16MP) |
 | `MiniMaxH3-Image-Edit.json` | **H3-Image Edit**: source image(s) + instruction → edited still |
 | `RelayVSR-x2.json` | **Video x2 upscale**: RelayVSR 1-step DiT + Flash VAE — any clip, exact 2x, audio passthrough |
@@ -87,10 +87,10 @@ cp -f /opt/serverless/update-models.sh /opt/serverless/models-manifest.txt "${VO
 
 ## Model stack (auto-provisioned)
 
-- DiTs: `PRISM_DMAD_PDMD_int8` (Singularity×10Eros merge, R2VA/ref2va) + `Minimax-H3-Hybrid-DMAD-PDMD_int8` (FL2VA backbone + Ref2VA guidance) — 8-step distilled, no external turbo LoRAs
+- DiTs: `PRISM_DMAD_PDMD_int8` (PRISM DMAD/PDMD, benchmark winner) + `Sulphur3_10ErosMax_SingularityV2_TriPRISM_dmad_pdmd_realism_int8_convrot` (TriPRISM DMAD/PDMD + Realism baked) — 8-step distilled, no external turbo LoRAs
 - H3-Image: `minimax_h3_image_pruned_int8_convrot` DiT + `minimax_h3_image_vae_fp16` VAE (`Comfy-Org/MiniMax-H3-Image`)
 - Text encoder: `qwen3vl_32b_heretic_minimax_h3_nvfp4` (Momoking)
-- Style LoRAs: `h3-realism-people` (fal), `h3_character_swap` (akatz), `mmh3-cinematic-lora-v2`
+- Style LoRAs: `h3_character_swap_v1.5` (akatz), `mmh3-cinematic-lora-v2` (realism is baked into TriPRISM DiTs)
 - VAEs: video fp16 + audio fp32, `taeh3` preview · Face detailer: `face_yolov8m` + `sam_vit_b`
 - Enhancer LLM: Qwen3.5-9B Defiant-Fable NEO-MAX Q6_K GGUF + mmproj (also drives the Director's auto-Analyze/Enhance)
 
@@ -99,7 +99,7 @@ cp -f /opt/serverless/update-models.sh /opt/serverless/models-manifest.txt "${VO
 ```json
 {
   "input": {
-    "workflow": "MiniMaxH3-Director-Native.json",
+    "workflow": "MiniMaxH3-Director-Legacy.json",
     "prompt": "she turns from the window, hair catching the golden light\nshe walks toward the camera, playful smile",
     "global_prompt": "warm cinematic realism; her look stays the same in every shot",
     "seconds": 10,
@@ -112,8 +112,8 @@ cp -f /opt/serverless/update-models.sh /opt/serverless/models-manifest.txt "${VO
 }
 ```
 
-- **Director Native**: `prompt` = one idea per line (each = a segment, `seconds` split evenly); `global_prompt` = style prose; `subject_description` optional (auto-Analyze when empty); `enhance` = per-segment QwenVL autoprompting (default true)
-- Classic: `config` presets — `prism_r2va_turbo` (R2VA/Singularity/Director-Native) or `hybrid_fl2va_r2va_turbo` (T2VA/I2VA/FL2VA) — swap DiT/sampler/shift; `lora` = style LoRA on Singularity/Director-Native (`none`/`realism`/`char_swap`/`cinematic`), `lora_strength` = its strength (0–2, default 1.0)
+- **Director Legacy**: `prompt` = one idea per line (each = a segment, `seconds` split evenly); `global_prompt` = style prose; `subject_description` optional (auto-Analyze when empty); `enhance` = per-segment QwenVL autoprompting (default true)
+- Classic: `config` presets — `prism_dmad_fl2va_r2va` (default) or `triprism_dmad_fl2va_r2va` / `triprism_fl2va` — swap DiT/sampler/shift (legacy preset names still alias); `lora` = style LoRA on Singularity/Director-Legacy (`none`/`char_swap`/`cinematic`; `realism` maps to `none`), `lora_strength` = its strength (0–2, default 1.0)
 - `video_size` — `auto` (follows the image/stills) or an explicit MMH3 native preset (`1344x768 (16:9)`, `1184x864 (4:3)`, …)
 - **H3-Image** (`MiniMaxH3-Image-Txt2Img.json` / `MiniMaxH3-Image-Edit.json`): `image_size` picks a native still resolution (`2048x2048`, `3840x2176`, `5472x3072`, …); Edit takes `images` as source; `enhance`/`vl_preset` drive the QwenVL caption expansion; output is a single image
 - **RelayVSR** (`RelayVSR-x2.json`): `video` = input clip (required); output is exactly 2x, frames/audio pass through — no prompt needed

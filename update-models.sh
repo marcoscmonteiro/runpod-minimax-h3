@@ -27,6 +27,7 @@ USE_LOCAL=0
 NO_INSTALL=0
 SELF_UPDATE=0
 PRUNE_MODELS=0
+NO_GC=0
 CLEAN_OUTPUTS=0
 CLEAN_OUTPUTS_ONLY=0
 CLEAN_CACHE=0
@@ -45,13 +46,14 @@ Model sync options:
   --repo <owner/repo>      GitHub repository (default: marcoscmonteiro/runpod-minimax-h3)
   --self-update            Update this script from GitHub before running
   --prune-models           Move obsolete models (not in manifest) to models/.trash/
+  --no-gc                  Skip pre-download removal of models listed in models-deprecated.txt
   --no-install             Do not auto-install aria2/curl via apt-get
 
 Output & cache cleanup options:
   --clean-outputs          Clean job output directories on the volume after model sync
   --clean-outputs-only     Only clean job outputs (skip model sync completely)
   --older-than <days>      With --clean-outputs*, only delete files older than N days (default: 0 = all)
-  --clean-cache            Also remove models/.trash/ and .xet_cache/
+  --clean-cache            Also remove models/.trash/, .xet_cache/, and partial .tmp_hf_* dirs
 
 General options:
   --vol-root <path>        Override Network Volume mount path (auto-detected)
@@ -71,6 +73,7 @@ while [ $# -gt 0 ]; do
         --no-install)         NO_INSTALL=1 ;;
         --self-update)        SELF_UPDATE=1 ;;
         --prune-models)       PRUNE_MODELS=1 ;;
+        --no-gc)              NO_GC=1 ;;
         --clean-outputs)      CLEAN_OUTPUTS=1 ;;
         --clean-outputs-only) CLEAN_OUTPUTS=1; CLEAN_OUTPUTS_ONLY=1 ;;
         --clean-cache)        CLEAN_CACHE=1 ;;
@@ -351,6 +354,7 @@ if [ "$SELF_UPDATE" = 1 ] && [ "$USE_LOCAL" = 0 ]; then
                     $([ "$MISSING_ONLY" = 1 ] && echo "--missing-only") \
                     $([ "$NO_INSTALL" = 1 ] && echo "--no-install") \
                     $([ "$PRUNE_MODELS" = 1 ] && echo "--prune-models") \
+                    $([ "$NO_GC" = 1 ] && echo "--no-gc") \
                     $([ "$CLEAN_OUTPUTS" = 1 ] && [ "$CLEAN_OUTPUTS_ONLY" = 0 ] && echo "--clean-outputs") \
                     $([ "$CLEAN_OUTPUTS_ONLY" = 1 ] && echo "--clean-outputs-only") \
                     $([ "$CLEAN_CACHE" = 1 ] && echo "--clean-cache") \
@@ -407,6 +411,55 @@ sync_models() {
     fi
 
     mkdir -p "$M"
+
+    # ── Pre-download GC: remove deprecated models listed in models-deprecated.txt ──
+    # Runs BEFORE downloads so a tight volume frees space from replaced models
+    # before pulling their successors.
+    if [ "$NO_GC" = 0 ]; then
+        local deprecated_local="$VOL_ROOT/models-deprecated.txt"
+        local deprecated_active=""
+        local deprecated_tmp="/tmp/models-deprecated.txt.$$"
+        if [ "$USE_LOCAL" = 0 ]; then
+            local deprecated_url="https://raw.githubusercontent.com/${REPO}/${BRANCH}/models-deprecated.txt"
+            if gh_fetch "$deprecated_url" "$deprecated_tmp" && [ -s "$deprecated_tmp" ]; then
+                sed -i 's/\r$//' "$deprecated_tmp" 2>/dev/null || true
+                deprecated_active="$deprecated_tmp"
+                if [ "$DRY_RUN" = 0 ]; then
+                    cp -f "$deprecated_tmp" "$deprecated_local" 2>/dev/null || true
+                fi
+            fi
+        fi
+        if [ -z "$deprecated_active" ]; then
+            if [ -f "$deprecated_local" ]; then
+                deprecated_active="$deprecated_local"
+            elif [ -f "$SCRIPT_DIR/models-deprecated.txt" ]; then
+                deprecated_active="$SCRIPT_DIR/models-deprecated.txt"
+            fi
+        fi
+        if [ -n "$deprecated_active" ] && [ -f "$deprecated_active" ]; then
+            local gc_removed=0
+            while IFS=$'\t' read -r sub name; do
+                case "$sub" in ''|\#*) continue;; esac
+                local gc_dest="$M/$sub/$name"
+                if [ -f "$gc_dest" ]; then
+                    local gc_sz
+                    gc_sz=$(stat -c%s "$gc_dest" 2>/dev/null || echo 0)
+                    if [ "$DRY_RUN" = 1 ]; then
+                        echo "[gc] (dry-run) would remove deprecated $sub/$name ($(human_bytes "$gc_sz"))"
+                    else
+                        rm -f "$gc_dest"
+                        echo "[gc] removed deprecated $sub/$name (freed $(human_bytes "$gc_sz"))"
+                        gc_removed=$((gc_removed + 1))
+                    fi
+                fi
+            done < "$deprecated_active"
+            if [ "$gc_removed" -gt 0 ]; then
+                echo "[gc] free space after GC: $(df -h "$VOL_ROOT" | awk 'NR==2{print $4" free of "$2" ("$5" used)"}')"
+            fi
+        fi
+        rm -f "$deprecated_tmp"
+    fi
+
     local total done_n=0 c_dl=0 c_upd=0 c_ok=0 c_fail=0
     total=$(grep -vc '^\s*\(#\|$\)' "$manifest_active")
     declare -A expected_files=()
@@ -493,7 +546,7 @@ sync_models() {
         while IFS= read -r -d '' f; do
             local rel="${f#"$M/"}"
             case "$rel" in
-                tensorrt/*|.trash/*|.manifest.etags|*.tmp|*.aria2) continue ;;
+                tensorrt/*|.trash/*|.manifest.etags|*.tmp|*.aria2|*/.tmp_hf_*/*|.tmp_hf_*/*) continue ;;
             esac
             if [ -z "${expected_files["$rel"]:-}" ]; then
                 local sz
@@ -614,11 +667,29 @@ report_and_clean_outputs() {
         fi
     fi
 
+    local tmp_hf_dirs=()
+    if [ -d "$M" ]; then
+        while IFS= read -r -d '' d; do
+            tmp_hf_dirs+=("$d")
+        done < <(find "$M" -type d -name '.tmp_hf_*' -print0 2>/dev/null)
+    fi
+
     if [ "$CLEAN_CACHE" = 1 ]; then
         echo " Cleaning caches:"
         for entry in "${cache_dirs[@]}"; do
             IFS='|' read -r d label <<< "$entry"
             clean_dir_contents "$d" "$label" 0
+        done
+        for d in "${tmp_hf_dirs[@]}"; do
+            local sz cnt=0
+            cnt=$(find "$d" -type f 2>/dev/null | wc -l)
+            sz=$(du -sh "$d" 2>/dev/null | awk '{print $1}')
+            if [ "$DRY_RUN" = 1 ]; then
+                echo " [dry-run] HF partial cache ($d): would remove ($cnt file(s), $sz)"
+            else
+                rm -rf "$d"
+                echo " cleaned HF partial cache ($d): removed ($cnt file(s), $sz)"
+            fi
         done
     else
         for entry in "${cache_dirs[@]}"; do
@@ -628,6 +699,11 @@ report_and_clean_outputs() {
                 sz=$(du -sh "$d" 2>/dev/null | awk '{print $1}')
                 echo " $label ($d): $sz (use --clean-cache to remove)"
             fi
+        done
+        for d in "${tmp_hf_dirs[@]}"; do
+            local sz
+            sz=$(du -sh "$d" 2>/dev/null | awk '{print $1}')
+            echo " HF partial cache ($d): $sz (use --clean-cache to remove)"
         done
     fi
 }

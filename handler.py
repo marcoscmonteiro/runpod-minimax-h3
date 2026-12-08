@@ -8,7 +8,7 @@ Job input:
   {
     "workflow": "MiniMaxH3-Turbo-R2VA-GGUF.json",   # synced from ForgeHub at boot
     "prompt":   "...",                             # enhancer/directive text
-    "config":   "prism_r2va_turbo|10eros_fl2va_turbo|hybrid_fl2va_r2va_turbo",
+    "config":   "prism_dmad_fl2va_r2va|triprism_dmad_fl2va_r2va|triprism_fl2va",
     "camera_tag": "[ORBIT]",                       # optional
     "seconds":  6,                                 # optional duration override
     "images":   ["https://... or base64"],         # optional, fills LoadImage nodes in id order
@@ -65,12 +65,24 @@ PREP_TIMEOUT_S = int(os.environ.get("COMFY_PREP_TIMEOUT_S", "900"))
 
 # Config → unet filename needle + sampler values (mirrors chat_service.py _MINIMAX_CONFIGS)
 MINIMAX_CONFIGS = {
-    # PRISM (Singularity x 10Eros merge): 8 steps sharp, euler/beta, shift 12/3
-    "prism_r2va_turbo":   {"unet": "PRISM_DMAD", "steps": 8, "sampler": "euler", "scheduler": "beta",   "shift_video": 12.0, "shift_audio": 3.0, "lora": None, "tau": None, "sigma_off": True},
+    # PRISM DMAD/PDMD (Singularity x 10Eros + distill, no Sulphur): the benchmark
+    # winner — sharpest video, best prompt adherence. 8 steps, euler/beta, shift 12/3
+    "prism_dmad_fl2va_r2va": {"unet": "PRISM_DMAD_PDMD_int8", "steps": 8, "sampler": "euler", "scheduler": "beta",   "shift_video": 12.0, "shift_audio": 3.0, "lora": None, "tau": None, "sigma_off": True},
+    # TriPRISM dmad_pdmd (Sulphur-3 x 10Eros x Singularity V2 + DMAD/PDMD + Realism baked):
+    # the semi-real look, strongest on character-sheet refs. 8 steps, euler/beta, shift 12/3
+    "triprism_dmad_fl2va_r2va": {"unet": "TriPRISM_dmad",  "steps": 8, "sampler": "euler", "scheduler": "beta",   "shift_video": 12.0, "shift_audio": 3.0, "lora": None, "tau": None, "sigma_off": True},
     # 10Eros beta7 fix1: FL2VA base, 8-step turbo integrated, euler/simple, shift 12/3
     "10eros_fl2va_turbo": {"unet": "beta7_fix1",  "steps": 8, "sampler": "euler", "scheduler": "simple", "shift_video": 12.0, "shift_audio": 3.0, "lora": None, "tau": None},
-    # Hybrid DMAD-PDMD: FL2VA backbone + Ref2VA guidance, 4-8 steps, CFG 1.0-1.5
-    "hybrid_fl2va_r2va_turbo":  {"unet": "Hybrid-DMAD", "steps": 8, "sampler": "euler", "scheduler": "simple", "shift_video": 12.0, "shift_audio": 3.0, "lora": None, "tau": None},
+    # TriPRISM dmad_pdmd (DMAD+PDMD + Realism baked): FL2VA backbone, 8 steps, euler/simple, shift 12/3
+    "triprism_fl2va":     {"unet": "TriPRISM_dmad",   "steps": 8, "sampler": "euler", "scheduler": "simple", "shift_video": 12.0, "shift_audio": 3.0, "lora": None, "tau": None},
+}
+
+# Legacy preset names (pre-TriPRISM models) — aliases so clients still sending
+# stale synced workflows keep working after the model swap.
+CONFIG_ALIASES = {
+    "turbofusion_r2va": "prism_dmad_fl2va_r2va",
+    "prism_r2va_turbo": "prism_dmad_fl2va_r2va",
+    "hybrid_fl2va_r2va_turbo": "triprism_fl2va",
 }
 
 
@@ -367,7 +379,10 @@ def _patch(prompt, job):
     # The Director graphs carry their own two unets; the config preset's unet
     # needle would rewrite both to one model — keep the preset's sampler/LoRA
     # parts but blind the needle.
-    cfg = MINIMAX_CONFIGS.get(job.get("config"))
+    # Meta selects may send pretty-tagged values ("[PRISM DMAD FL2VA R2VA] - prism_dmad_fl2va_r2va")
+    # — strip the display tag before the lookup; plain keys still resolve directly.
+    req = re.sub(r"^\[[^\]]*\]\s*-\s*", "", str(job.get("config") or "")) or None
+    cfg = req and (MINIMAX_CONFIGS.get(req) or MINIMAX_CONFIGS.get(CONFIG_ALIASES.get(req)))
     if director_nodes and cfg:
         cfg = {**cfg, "unet": None}
     base = re.sub(r"[^\w.-]+", "-", str(job.get("job_name") or f"job_{uuid.uuid4().hex[:8]}")).strip("-")
@@ -457,16 +472,17 @@ def _patch(prompt, job):
                 inp["value"] = sec
         if "lora_name" in inp:
             cur_lora = str(inp.get("lora_name", "")).lower()
-            if "realism" in cur_lora or "character_swap" in cur_lora:
+            if any(k in cur_lora for k in ("realism", "character_swap", "cinematic")):
                 # Style LoRA slot (Singularity recipe): job.lora =
-                # none | realism | char_swap. Disabled/missing → drop the
+                # none | char_swap | cinematic. Disabled/missing → drop the
                 # node entirely below (ComfyUI validates lora_name even at
                 # strength 0), so mark it for removal.
                 sel = job.get("lora") or "none"
+                if sel == "realism":
+                    sel = "none"
                 drop_lora = nid
                 if sel != "none":
-                    needle = {"realism": "realism", "char_swap": "character_swap",
-                              "cinematic": "cinematic"}.get(sel, sel)
+                    needle = {"char_swap": "character_swap", "cinematic": "cinematic"}.get(sel, sel)
                     found = _find_file("loras", needle)
                     if not found:
                         raise RuntimeError(f"Style LoRA '{sel}' not found on the volume")

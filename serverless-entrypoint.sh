@@ -91,12 +91,13 @@ runpod_volume:
   upscale_models: upscale_models
 YAML
 
-    # Publish update-models.sh + fallback models-manifest.txt onto the network
-    # volume on every boot (regardless of VOLUME_AUTOPOPULATE) so models and
-    # job outputs can be maintained from a cheap Ubuntu CPU Pod.
+    # Publish update-models.sh + fallback models-manifest.txt + models-deprecated.txt
+    # onto the network volume on every boot (regardless of VOLUME_AUTOPOPULATE) so
+    # models and job outputs can be maintained from a cheap Ubuntu CPU Pod.
     if [ -d "$VOL_ROOT" ]; then
         cp -f --no-preserve=timestamps,ownership /opt/serverless/update-models.sh "${VOL_ROOT}/update-models.sh" 2>/dev/null || true
         cp -f --no-preserve=timestamps,ownership /opt/serverless/models-manifest.txt "${VOL_ROOT}/models-manifest.txt" 2>/dev/null || true
+        cp -f --no-preserve=timestamps,ownership /opt/serverless/models-deprecated.txt "${VOL_ROOT}/models-deprecated.txt" 2>/dev/null || true
         chmod +x "${VOL_ROOT}/update-models.sh" 2>/dev/null || true
     fi
 
@@ -104,10 +105,6 @@ YAML
     # Concurrent cold workers serialize on a flock inside populate-volume.sh;
     # disable with VOLUME_AUTOPOPULATE=false.
     if [ "${VOLUME_AUTOPOPULATE:-true}" = "true" ]; then
-        # An early download of sam_vit_b (from dl.fbaipublicfiles.com) left a corrupt
-        # tar on the volume — populate would skip it as "present". Check the exact
-        # byte size of the known-good HF copy and force a re-download on mismatch.
-        [ "$(stat -c%s "${VOL_ROOT}/models/sams/sam_vit_b_01ec64.pth" 2>/dev/null)" != "375042383" ] && rm -f "${VOL_ROOT}/models/sams/sam_vit_b_01ec64.pth"
         /opt/serverless/populate-volume.sh || echo "entrypoint: volume populate failed — jobs may error on missing models" >&2
     fi
 
