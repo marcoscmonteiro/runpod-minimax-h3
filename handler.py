@@ -363,6 +363,135 @@ def _director_timeline(job):
     return json.dumps(tdata), total
 
 
+def _set_loader_image(inp, name):
+    """Point a LoadImage-family node (incl. Pixaroma/Mini state widgets) at an upload."""
+    inp["image"] = name
+    if "LoadImageMiniState" in inp:
+        inp["LoadImageMiniState"] = name
+    if "LoadImagePixState" in inp:
+        try:
+            state = json.loads(inp["LoadImagePixState"])
+            state["orig_name"] = name
+            inp["LoadImagePixState"] = json.dumps(state)
+        except Exception:
+            inp.pop("LoadImagePixState", None)
+
+
+def _set_loader_video(ct, inp, name):
+    # core LoadVideo takes "file"; VHS_LoadVideo takes "video"
+    inp["file" if ct == "LoadVideo" else "video"] = name
+
+
+def _prune_unfed_loaders(prompt, images, video_name):
+    # LoadImage nodes left on the template filename (fewer uploads than loaders —
+    # e.g. single-image edits with an optional image2) would fail validation;
+    # drop them and unlink their consumers instead.
+    uploaded = set(images)
+    dead = [nid for nid, n in prompt.items()
+            if "LoadImage" in n.get("class_type", "")
+            and n.get("inputs", {}).get("image") not in uploaded]
+    # Same for reference video loaders left on their template value when the
+    # job carries no video (R2VA recipes have an optional ref_videos input).
+    dead += [nid for nid, n in prompt.items()
+             if "LoadVideo" in n.get("class_type", "")
+             and n.get("inputs", {}).get("file" if n.get("class_type") == "LoadVideo" else "video") != video_name]
+    if dead:
+        while dead:
+            for nid in dead:
+                del prompt[nid]
+            emptied = []
+            for nid, n in prompt.items():
+                for k in [k for k, v in n.get("inputs", {}).items()
+                          if isinstance(v, list) and v and v[0] in dead]:
+                    del n["inputs"][k]
+                if not n["inputs"]:
+                    emptied.append(nid)
+            # Cascade: nodes left with zero inputs after unlinking (e.g. a
+            # PixaromaImageInfo whose only input was a dropped loader) would
+            # fail validation on required inputs — drop them too.
+            dead = emptied
+
+
+def _expand_date_tokens(prompt):
+    # %date:fmt% tokens are resolved by the ComfyUI frontend only for widget
+    # values — an API-format prompt reaches the nodes literally (VHS then saves
+    # the raw token into the filename and /view 404s). Expand here with the
+    # same field codes as Pixaroma's _expand_date_tokens.
+    now = time.localtime()
+    fields = {
+        "d": now.tm_mday, "dd": f"{now.tm_mday:02d}",
+        "M": now.tm_mon, "MM": f"{now.tm_mon:02d}",
+        "h": now.tm_hour, "hh": f"{now.tm_hour:02d}",
+        "H": now.tm_hour, "HH": f"{now.tm_hour:02d}",
+        "m": now.tm_min, "mm": f"{now.tm_min:02d}",
+        "s": now.tm_sec, "ss": f"{now.tm_sec:02d}",
+        "yy": f"{now.tm_year % 100:02d}", "yyyy": now.tm_year,
+    }
+    for n in prompt.values():
+        for k, v in n.get("inputs", {}).items():
+            if isinstance(v, str) and "%date:" in v:
+                n["inputs"][k] = re.sub(
+                    r"%date:([^%]+)%",
+                    lambda m: "".join(str(fields.get(t, t))
+                                      for t in re.findall(r"dd?|MM?|hh?|HH?|mm?|ss?|yyy?y?|.", m.group(1))),
+                    v)
+    return prompt
+
+
+def _patch_media_only(prompt, job):
+    """ForgeHub custom v2 workflows (``patch_mode == "media_only"``).
+
+    The graph arrives fully resolved by ForgeHub (node params, seeds, prompt,
+    bypass groups), so none of the MMH3 heuristics in ``_patch`` (config
+    presets, unet/LoRA needles, prompt/seed overwrites, post-processing
+    rewiring) may run on it. Only input media is uploaded and injected:
+
+    * ``job["media_targets"]`` = ``{"images": ["<node_id>:<widget>", ...],
+      "video": [...]}`` pins each upload to an explicit node (in order);
+    * without targets, uploads fill LoadImage / LoadVideo nodes in id order.
+    """
+    base = re.sub(r"[^\w.-]+", "-", str(job.get("job_name") or f"job_{uuid.uuid4().hex[:8]}")).strip("-")
+    images = [_upload(f"{base}_{i}.png", _media_bytes(v)) for i, v in enumerate(job.get("images") or [])]
+    video_name = _upload(f"{base}.mp4", _media_bytes(job["video"])) if job.get("video") else None
+    targets = job.get("media_targets") or {}
+
+    def _targets(kind):
+        out = []
+        for t in targets.get(kind) or []:
+            node_id, _, widget = str(t).rpartition(":")
+            if node_id in prompt and widget:
+                out.append((node_id, widget))
+        return out
+
+    image_targets = _targets("images")
+    if image_targets:
+        for (node_id, widget), name in zip(image_targets, images):
+            inp = prompt[node_id].setdefault("inputs", {})
+            if widget == "image":
+                _set_loader_image(inp, name)
+            else:
+                inp[widget] = name
+    else:
+        img_idx = 0
+        for node in prompt.values():
+            if "LoadImage" in node.get("class_type", "") and img_idx < len(images):
+                _set_loader_image(node.setdefault("inputs", {}), images[img_idx])
+                img_idx += 1
+
+    video_targets = _targets("video")
+    if video_name and video_targets:
+        for node_id, widget in video_targets[:1]:
+            prompt[node_id].setdefault("inputs", {})[widget] = video_name
+    elif video_name:
+        for node in prompt.values():
+            ct = node.get("class_type", "")
+            if "LoadVideo" in ct:
+                _set_loader_video(ct, node.setdefault("inputs", {}), video_name)
+
+    _prune_unfed_loaders(prompt, images, video_name)
+    return _expand_date_tokens(prompt)
+
+
 def _patch(prompt, job):
     director_nodes = [n for n in prompt.values()
                       if n.get("class_type") == "MiniMaxH3DirectorCS"]
@@ -411,20 +540,10 @@ def _patch(prompt, job):
 
         if "LoadImage" in ct:
             if img_idx < len(images):
-                inp["image"] = images[img_idx]
-                if "LoadImageMiniState" in inp:
-                    inp["LoadImageMiniState"] = images[img_idx]
-                if "LoadImagePixState" in inp:
-                    try:
-                        state = json.loads(inp["LoadImagePixState"])
-                        state["orig_name"] = images[img_idx]
-                        inp["LoadImagePixState"] = json.dumps(state)
-                    except Exception:
-                        inp.pop("LoadImagePixState", None)
+                _set_loader_image(inp, images[img_idx])
                 img_idx += 1
         elif "LoadVideo" in ct and video_name:
-            # core LoadVideo takes "file"; VHS_LoadVideo takes "video"
-            inp["file" if ct == "LoadVideo" else "video"] = video_name
+            _set_loader_video(ct, inp, video_name)
         if ct == "MiniMaxH3DirectorCS" and director_nodes:
             # Native: inject the form-built timeline. Storyboard: leave the baked
             # one (its refs come from the socket). Either way the window follows
@@ -544,33 +663,7 @@ def _patch(prompt, job):
             for k, v in n.get("inputs", {}).items():
                 if isinstance(v, list) and v and v[0] in sigma_off:
                     n["inputs"][k] = sigma_off[v[0]]
-    # LoadImage nodes left on the template filename (fewer uploads than loaders —
-    # e.g. single-image edits with an optional image2) would fail validation;
-    # drop them and unlink their consumers instead.
-    uploaded = set(images)
-    dead = [nid for nid, n in prompt.items()
-            if "LoadImage" in n.get("class_type", "")
-            and n.get("inputs", {}).get("image") not in uploaded]
-    # Same for reference video loaders left on their template value when the
-    # job carries no video (R2VA recipes have an optional ref_videos input).
-    dead += [nid for nid, n in prompt.items()
-             if "LoadVideo" in n.get("class_type", "")
-             and n.get("inputs", {}).get("file" if n.get("class_type") == "LoadVideo" else "video") != video_name]
-    if dead:
-        while dead:
-            for nid in dead:
-                del prompt[nid]
-            emptied = []
-            for nid, n in prompt.items():
-                for k in [k for k, v in n.get("inputs", {}).items()
-                          if isinstance(v, list) and v and v[0] in dead]:
-                    del n["inputs"][k]
-                if not n["inputs"]:
-                    emptied.append(nid)
-            # Cascade: nodes left with zero inputs after unlinking (e.g. a
-            # PixaromaImageInfo whose only input was a dropped loader) would
-            # fail validation on required inputs — drop them too.
-            dead = emptied
+    _prune_unfed_loaders(prompt, images, video_name)
     if drop_lora is not None:
         # Rewire the dropped style LoRA's consumers to its model source.
         src = prompt[drop_lora].get("inputs", {}).get("model")
@@ -719,28 +812,7 @@ def _patch(prompt, job):
         for skey in ("seed", "noise_seed"):
             if isinstance(inp.get(skey), int) and not isinstance(inp.get(skey), bool):
                 inp[skey] = node_seed
-    # %date:fmt% tokens are resolved by the ComfyUI frontend only for widget
-    # values — an API-format prompt reaches the nodes literally (VHS then saves
-    # the raw token into the filename and /view 404s). Expand here with the
-    # same field codes as Pixaroma's _expand_date_tokens.
-    now = time.localtime()
-    fields = {
-        "d": now.tm_mday, "dd": f"{now.tm_mday:02d}",
-        "M": now.tm_mon, "MM": f"{now.tm_mon:02d}",
-        "h": now.tm_hour, "hh": f"{now.tm_hour:02d}",
-        "H": now.tm_hour, "HH": f"{now.tm_hour:02d}",
-        "m": now.tm_min, "mm": f"{now.tm_min:02d}",
-        "s": now.tm_sec, "ss": f"{now.tm_sec:02d}",
-        "yy": f"{now.tm_year % 100:02d}", "yyyy": now.tm_year,
-    }
-    for n in prompt.values():
-        for k, v in n.get("inputs", {}).items():
-            if isinstance(v, str) and "%date:" in v:
-                n["inputs"][k] = re.sub(
-                    r"%date:([^%]+)%",
-                    lambda m: "".join(str(fields.get(t, t))
-                                      for t in re.findall(r"dd?|MM?|hh?|HH?|mm?|ss?|yyy?y?|.", m.group(1))),
-                    v)
+    _expand_date_tokens(prompt)
     return prompt
 
 
@@ -949,7 +1021,10 @@ async def handler(job):
     if isinstance(inputs.get("prompt_graph"), dict):
         # Raw API-format graph shipped inside the job (ForgeHub mode): the same
         # _patch applies — media upload, config preset, unet/lora needle, prompt.
-        prompt = await asyncio.to_thread(_patch, inputs["prompt_graph"], inputs)
+        # ForgeHub custom v2 graphs are already fully resolved: media only.
+        patcher = _patch_media_only if inputs.get("patch_mode") == "media_only" else _patch
+        print(f"[handler] prompt_graph patch mode: {'media_only' if patcher is _patch_media_only else 'legacy'}", flush=True)
+        prompt = await asyncio.to_thread(patcher, inputs["prompt_graph"], inputs)
     else:
         wf = _load_workflow(inputs.get("workflow") or "")
         prompt = await asyncio.to_thread(_patch, wf, inputs)
